@@ -1,16 +1,26 @@
 from dotenv import load_dotenv
+import copy
 from mlflow.models import infer_signature
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.preprocessing import StandardScaler
 from ual.get_config import get_config
 from ual.influx.influx_db_connector import InfluxDBConnector
 from ual.influx.influx_query_builder import InfluxQueryBuilder
 from ual.influx.sensors import SensorSource
 from app.helper import *
+import mlflow
+from sklearn.model_selection import train_test_split
+import torch
+import torch.nn as nn
 
 load_dotenv()
 
 def main():
+
     # load config
     run_config: dict = get_config("./run_config.yaml")
+
+    setup_mlflow(run_config)
 
     # load data from influx
     ual_source = SensorSource.from_strings(
@@ -32,7 +42,7 @@ def main():
         .set_fields(run_config["inputs"])
         .build()
     )
-    input_data: pd.DataFrame = connection.query_dataframe(inputs_query)
+    input_data_ual: pd.DataFrame = connection.query_dataframe(inputs_query)
 
     target_query: str = (
         InfluxQueryBuilder()
@@ -42,24 +52,185 @@ def main():
         .set_fields(run_config["targets"])
         .build()
     )
-    target_data: pd.DataFrame = connection.query_dataframe(target_query)
+    target_data_lubw: pd.DataFrame = connection.query_dataframe(target_query)
 
-    '''# clean and prepare data
+
     data_processor: DataProcessor = (
-        DataProcessor(input_data, target_data)
+        DataProcessor(input_data_ual, target_data_lubw)
         .to_hourly()
         .remove_nan()
-        .calculate_w_a_difference(["NO", "NO2", "O3"])
+        .calculate_w_a_difference(["RAW_ADC_NO2_A","RAW_ADC_NO2_W","NO2"])
         .align_dataframes_by_time()
     )
 
+    mlflow.log_figure(
+        plot_data(data_processor), artifact_file="data_overview_bevor_training.png"
+    )
+
+
+
+
     # create train and test set
-    inputs_train, inputs_test, targets_train, targets_test = train_test_split(
+    # 1. Training (70 %) und Rest (30 %)
+    inputs_train, inputs_temp, targets_train, targets_temp = train_test_split(
         data_processor.get_inputs(),
         data_processor.get_targets(),
-        test_size=0.2,
+        test_size=0.3,
         shuffle=False,
-    )'''
+    )
+
+    # 2. Rest auf Validation (15 %) und Test (15 %) aufteilen
+    inputs_val, inputs_test, targets_val, targets_test = train_test_split(
+        inputs_temp,
+        targets_temp,
+        test_size=0.5,
+        shuffle=False,
+    )
+
+    # 3. Scaling
+    scaler = StandardScaler()
+    X_train = scaler.fit_transform(inputs_train)
+    X_val = scaler.transform(inputs_val)
+    X_test = scaler.transform(inputs_test)
+
+    # 4. Convert to tensors
+    X_train = torch.tensor(X_train, dtype=torch.float32)
+    X_val = torch.tensor(X_val, dtype=torch.float32)
+    X_test = torch.tensor(X_test, dtype=torch.float32)
+    y_train = torch.tensor(
+        np.asarray(targets_train).reshape(-1, 1), dtype=torch.float32
+    )
+    y_val = torch.tensor(
+        np.asarray(targets_val).reshape(-1, 1), dtype=torch.float32
+    )
+    y_test = torch.tensor(
+        np.asarray(targets_test).reshape(-1, 1), dtype=torch.float32
+    )
+
+    # 5. Neural Network
+    model = nn.Sequential(
+        nn.Linear(X_train.shape[1], 32),
+        nn.ReLU(),
+        nn.Linear(32, 16),
+        nn.ReLU(),
+        nn.Linear(16, 1)
+    )
+
+    # 6. Loss and Optimizer
+    criterion = nn.MSELoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+
+    # 6. Loss and Optimizer
+    criterion = nn.MSELoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+
+    epochs = 200
+    patience = 15
+
+    mlflow.log_params({
+        "learning_rate": 0.001,
+        "epochs": epochs,
+        "patience": patience,
+        "optimizer": "Adam",
+        "loss_function": "MSE",
+        "hidden_layers": 2,
+        "hidden_neurons": "32,16",
+        "train_samples": len(X_train),
+        "val_samples": len(X_val),
+        "test_samples": len(X_test),
+    })
+
+
+
+
+    # 7. Training
+    best_val_loss = float("inf")
+    best_weights = None
+    patience = 15
+    counter = 0
+    best_epoch = 0
+
+    for epoch in range(epochs):
+        model.train()
+        optimizer.zero_grad()
+        predictions = model(X_train)
+        loss = criterion(predictions, y_train)
+        loss.backward()
+        optimizer.step()
+
+        # Validation
+        model.eval()
+        with torch.no_grad():
+            val_predictions = model(X_val)
+            val_loss = criterion(val_predictions, y_val)
+
+            # Log metrics to MLflow
+            mlflow.log_metrics(
+                {
+                    "train_loss": loss.item(),
+                    "val_loss": val_loss.item(),
+                },
+                step=epoch + 1,
+            )
+
+            # Early Stopping
+            if val_loss.item() < best_val_loss:
+                best_val_loss = val_loss.item()
+                best_weights = copy.deepcopy(model.state_dict())
+                best_epoch = epoch + 1
+                counter = 0
+            else:
+                counter += 1
+            if (epoch + 1) % 10 == 0:
+                print(
+                    f"Epoch {epoch + 1} | "
+                    f"Train Loss: {loss.item():.4f} | "
+                    f"Val Loss: {val_loss.item():.4f}"
+                )
+
+            if counter >= patience:
+                print(f"Early stopping at epoch {epoch + 1}")
+                break
+
+
+
+    # 8. Restore best model
+    model.load_state_dict(best_weights)
+
+    # Log final metrics
+    mlflow.log_metrics({
+        "best_val_loss": best_val_loss,
+        "best_epoch": best_epoch,
+    })
+
+
+
+
+    model.eval()
+
+    with torch.no_grad():
+        predictions = model(X_test).numpy().flatten()
+
+    actual = y_test.numpy().flatten()
+
+    mae = mean_absolute_error(actual, predictions)
+    rmse = np.sqrt(mean_squared_error(actual, predictions))
+    r2 = r2_score(actual, predictions)
+
+    mlflow.log_metrics({
+        "test_mae": mae,
+        "test_rmse": rmse,
+        "test_r2": r2,
+    })
+
+    print(f"MAE:  {mae:.4f}")
+    print(f"RMSE: {rmse:.4f}")
+    print(f"R²:   {r2:.4f}")
+
+
+
+
+
 
 
     # choose models
