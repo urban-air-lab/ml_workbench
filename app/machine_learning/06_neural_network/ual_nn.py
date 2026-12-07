@@ -1,8 +1,4 @@
-from dotenv import load_dotenv
 import copy
-from matplotlib.dates import DateFormatter, HourLocator
-from mlflow.models import infer_signature
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.preprocessing import StandardScaler
 from ual.get_config import get_config
 from ual.influx.influx_db_connector import InfluxDBConnector
@@ -70,61 +66,12 @@ class UALNeuralNetwork:
         )
         self.target_data_lubw: pd.DataFrame = connection.query_dataframe(target_query)
 
-    #TODO: Refractoring: Move the plot_me function to a separate utility module for better code organization and reusability.
-    def plot_me(self, data_processor: DataProcessor) -> plt.Figure:
-        inputs: pd.DataFrame = data_processor.get_inputs()
-        targets: pd.DataFrame = data_processor.get_targets()
 
-        end_time = inputs.index.union(targets.index).max()
-        if pd.notna(end_time):
-            start_time = end_time - pd.Timedelta(weeks=1)
-            inputs = inputs.loc[inputs.index >= start_time]
-            targets = targets.loc[targets.index >= start_time]
-
-        figure, input_axis = plt.subplots(figsize=(22, 6), layout="constrained")
-        target_axis = input_axis.twinx()
-        input_colors = plt.get_cmap("tab10").colors
-        input_axis.set_prop_cycle(color=input_colors[:1] + input_colors[2:])
-
-        for name, values in inputs.items():
-            input_axis.plot(values.index, values, label=name)
-        for name, values in targets.items():
-            target_axis.plot(
-                values.index, values, color="orange", linestyle="--", label=name
-            )
-
-        input_axis.set(xlabel="Zeit", ylabel="Inputs")
-        if pd.notna(end_time):
-            input_axis.set_xlim(start_time, end_time)
-            input_axis.xaxis.set_major_locator(
-                HourLocator(byhour=range(0, 24, 2), tz=end_time.tz)
-            )
-            input_axis.xaxis.set_major_formatter(
-                DateFormatter("%d.%m. %H:%M", tz=end_time.tz)
-            )
-        target_axis.set_ylabel("Targets")
-        input_axis.grid(alpha=0.25)
-        input_axis.legend(loc="upper left")
-        target_axis.legend(loc="upper right")
-        input_axis.tick_params(axis="x", labelrotation=90, labelsize=8)
-        return figure
-
-
-    def run(self):
-        # check data_processor is not None
-        # check model is not None
-
-        with mlflow.start_run(run_name=self.run_config["run_name"]):
-
-            mlflow.log_figure(
-                plot_data(self.data_processor), artifact_file="plots/data_overview_bevor_training.png"
-            )
-
-            mlflow.log_figure(
-                self.plot_me(self.data_processor), artifact_file="plots/data_overview_bevor_trainng_joined.png"
-            )
-
-
+    def train(self, addition_run_name: str = ""):
+        with mlflow.start_run(
+                run_name=f"{self.run_config['run_name']}_{addition_run_name}"
+        ) as run:
+            run_id = run.info.run_id
 
             # create train and test set
             # 1. Training (70 %) und Rest (30 %)
@@ -144,10 +91,10 @@ class UALNeuralNetwork:
             )
 
             # 3. Scaling
-            scaler = StandardScaler()
-            X_train = scaler.fit_transform(inputs_train)
-            X_val = scaler.transform(inputs_val)
-            X_test = scaler.transform(inputs_test)
+            self.scaler = StandardScaler()
+            X_train = self.scaler.fit_transform(inputs_train)
+            X_val = self.scaler.transform(inputs_val)
+            X_test = self.scaler.transform(inputs_test)
 
             # 4. Convert to tensors
             X_train = torch.tensor(X_train, dtype=torch.float32)
@@ -162,7 +109,6 @@ class UALNeuralNetwork:
             y_test = torch.tensor(
                 np.asarray(targets_test).reshape(-1, 1), dtype=torch.float32
             )
-
 
             # 6. Loss and Optimizer
             criterion = nn.MSELoss()
@@ -258,6 +204,40 @@ class UALNeuralNetwork:
                 "test_r2": r2,
             })
 
-            print(f"MAE:  {mae:.4f}")
-            print(f"RMSE: {rmse:.4f}")
-            print(f"R²:   {r2:.4f}")
+        return run_id
+
+    def predict(self, input_data: pd.DataFrame) -> DataProcessor:
+        if self.model is None:
+            raise ValueError("Model has not been initialized.")
+
+        if self.data_processor is None:
+            raise ValueError("Data processor has not been initialized.")
+
+        if not hasattr(self, "scaler"):
+            raise ValueError("Model has not been trained yet.")
+
+        # Use the scaler fitted during training
+        scaled_input = self.scaler.transform(input_data)
+
+        # Convert to tensor
+        input_tensor = torch.tensor(
+            scaled_input,
+            dtype=torch.float32
+        )
+
+        # Make predictions
+        self.model.eval()
+
+        with torch.no_grad():
+            predictions = self.model(input_tensor).numpy().flatten()
+
+        #target_data_lubw = None
+        #data_processor = None
+
+        predictions = pd.DataFrame(
+            predictions,
+            index=input_data.index,
+            columns=["predictions"]
+        )
+
+        return DataProcessor(self.data_processor.targets,predictions)

@@ -5,7 +5,7 @@ lubw_sensor: "DEBW015"
 start_time: "2025-08-01T00:00:00Z"
 stop_time: "2025-11-18T00:00:00Z"
 
-mlflow_use_custom_config: 0
+mlflow_use_custom_config: 1
 
 inputs:
   - RAW_ADC_NO2_W
