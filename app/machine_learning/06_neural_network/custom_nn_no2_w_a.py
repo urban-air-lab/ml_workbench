@@ -10,7 +10,7 @@ from ual.influx.influx_query_builder import InfluxQueryBuilder
 from ual.influx.sensors import SensorSource
 from pathlib import Path
 from app.helper import *
-from ploters.data_plotter import plot
+from custom_ploters.data_plotter import plot
 import mlflow.pytorch
 from tempfile import TemporaryDirectory
 
@@ -28,13 +28,13 @@ MLFLOW_INFO_HIDDEN_LAYERS_NEURONS = [64, 32]
 
 ####################### MLflow Configuration #######################
 
-run_config: dict = get_config("config/run_config.yaml")
+run_config: dict = get_config("custom_config/custom_nn_run_config.yaml")
 
 mlflow_use_custom_config = run_config["mlflow_use_custom_config"]
 
 if mlflow_use_custom_config:
     mlflow_custom_config_file = Path(
-        "config/mlflow_custom_config.yaml"
+        "custom_config/custom_mlflow_config.yaml"
     )
 
     if mlflow_custom_config_file.is_file():

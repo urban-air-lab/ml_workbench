@@ -2,6 +2,6 @@
 __pycache__/
 /app/.env
 .env
-/app/machine_learning/06_neural_network/config/mlflow_custom_config.yaml
+/app/machine_learning/06_neural_network/custom_config/custom_mlflow_config.yaml
 
 

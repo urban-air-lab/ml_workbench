@@ -1,0 +1,19 @@
+ual_bucket: "ual-minute-calibration"
+ual_sensor: "ual-3"
+lubw_bucket: "lubw-minute"
+lubw_sensor: "DEBW015"
+start_time: "2025-07-01T00:00:00Z"
+stop_time: "2026-11-18T00:00:00Z"
+
+mlflow_use_custom_config: 1
+
+inputs:
+  - RAW_ADC_NO2_W
+  - RAW_ADC_NO2_A
+targets:
+  - NO2
+experiment_name: "Neural Networks"
+run_name: "NO2-ual3-1"
+
+
+

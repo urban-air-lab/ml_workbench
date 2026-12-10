@@ -22,7 +22,7 @@ from ual.influx.influx_db_connector import InfluxDBConnector
 from ual.influx.influx_query_builder import InfluxQueryBuilder
 from ual.influx.sensors import SensorSource
 from app.helper import *
-from ploters.data_plotter import plot
+from custom_ploters.data_plotter import plot
 
 
 load_dotenv()
@@ -39,11 +39,11 @@ HIDDEN_LAYERS = [64, 32]
 
 ####################### MLflow Configuration #######################
 
-run_config: dict = get_config("config/run_config.yaml")
+run_config: dict = get_config("custom_config/custom_nn_run_config.yaml")
 
 if run_config["mlflow_use_custom_config"]:
 
-    config_path = Path("config/mlflow_custom_config.yaml")
+    config_path = Path("custom_config/custom_mlflow_config.yaml")
 
     if config_path.is_file():
 
