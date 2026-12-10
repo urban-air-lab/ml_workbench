@@ -16,6 +16,10 @@ from app.helper import *
 load_dotenv()
 
 class NeuralNetworkRegressor:
+
+    HIDDEN_LAYERS = 4
+    HIDDEN_LAYERS_NEURONS = [64, 32,16, 8]
+
     def __init__(
         self,
         epochs=3000,
@@ -111,6 +115,7 @@ class NeuralNetworkRegressor:
         number_of_inputs = X_train.shape[1]
         number_of_outputs = y_train.shape[1]
 
+        '''
         self.model = nn.Sequential(
             nn.Linear(number_of_inputs, 64),
             nn.LeakyReLU(0.01),
@@ -120,6 +125,22 @@ class NeuralNetworkRegressor:
 
             nn.Linear(32, number_of_outputs),
         )
+        '''
+
+
+
+
+        layers = []
+        input_size = number_of_inputs
+        for i in range(self.HIDDEN_LAYERS):
+            layers.append(nn.Linear(input_size, self.HIDDEN_LAYERS_NEURONS[i]))
+            layers.append(nn.LeakyReLU(negative_slope=0.01))
+            input_size = self.HIDDEN_LAYERS_NEURONS[i]
+
+        layers.append(nn.Linear(input_size, number_of_outputs))
+        self.model = nn.Sequential(*layers)
+
+
 
         optimizer = torch.optim.Adam(
             self.model.parameters(),
@@ -460,8 +481,15 @@ def main():
                         "loss_function": "MSELoss",
                         "activation": "LeakyReLU",
                         "negative_slope": 0.01,
-                        "hidden_layer_1": 64,
-                        "hidden_layer_2": 32,
+                        #"hidden_layer_1": 64,
+                        #"hidden_layer_2": 32,
+
+                        # Dynamic network architecture
+                        "hidden_layers": regressor.HIDDEN_LAYERS,
+                        **{
+                            f"hidden_layer_{i + 1}": regressor.HIDDEN_LAYERS_NEURONS[i]
+                            for i in range(regressor.HIDDEN_LAYERS)
+                        },
 
                         "time_span_minutes": 60,
                         "test_size": 0.2,
